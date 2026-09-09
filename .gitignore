@@ -1,0 +1,24 @@
+# Written at deploy time via container exec, removed on reset. Never commit.
+/tool/parametersLocation.php
+
+# Runtime-generated content under files/ (uploads, parameters.php, logs,
+# reports). At runtime files/ is shadowed by the app-files volume, so these
+# rules only guard stray local runs. Upstream placeholders (index.php and
+# cron/DEPLOY) stay tracked.
+/files/attach/*
+!/files/attach/index.php
+/files/attach/import/*
+!/files/attach/import/index.php
+/files/config/parameters.php
+/files/logs/*
+!/files/logs/index.php
+/files/cron/*
+!/files/cron/index.php
+!/files/cron/DEPLOY
+/files/report/*
+!/files/report/index.php
+/files/import/*
+/files/images/*
+!/files/images/index.php
+/files/thumbs/*
+!/files/thumbs/index.php

@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+COMPOSE_FILE="$SCRIPT_DIR/docker-compose.tester-env.yml"
+IMAGE_NAME="${IMAGE_TAG:-tester-env-projeqtor:dev}"
+SUFFIX="${RUN_ID:+-${RUN_ID}}"
+APP_CONTAINER="${APP_CONTAINER:-tester-env-projeqtor${SUFFIX}}"
+DB_CONTAINER="${DB_CONTAINER:-tester-env-projeqtor-db${SUFFIX}}"
+PROJECT="${COMPOSE_PROJECT:-projeqtor${SUFFIX}}"
+PORT="${PORT:-8093}"
+DB_ROOT_PASSWORD="${DB_ROOT_PASSWORD:-tester-env-root}"
+
+compose() {
+  IMAGE_TAG="$IMAGE_NAME" APP_CONTAINER="$APP_CONTAINER" DB_CONTAINER="$DB_CONTAINER" PORT="$PORT" \
+    DB_ROOT_PASSWORD="$DB_ROOT_PASSWORD" RUN_SUFFIX="$SUFFIX" \
+    docker compose -f "$COMPOSE_FILE" -p "$PROJECT" "$@"
+}
+
+usage() {
+  cat <<EOF
+Usage: $0 {deploy|reset|seed|verify|stop|status|logs|help}
+URL: http://localhost:${PORT}/   credentials: admin/admin
+EOF
+}
+
+wait_for() {
+  for _ in $(seq 1 90); do
+    curl -fsS "http://localhost:${PORT}/" >/dev/null 2>&1 && return 0
+    sleep 1
+  done
+  echo "==> App did not respond at http://localhost:${PORT}/" >&2
+  return 1
+}
+
+install() {
+  echo "==> Writing deterministic database configuration"
+  local page payload
+  page="$(mktemp)"; payload="$(mktemp)"
+  compose exec -T -u root app mkdir -p /var/www/html/files/attach /var/www/html/files/config /var/www/html/files/logs /var/www/html/files/cron /var/www/html/files/report
+  compose exec -T -u root app chown -R www-data:www-data /var/www/html/files
+  curl -fsSL "http://localhost:${PORT}/view/main.php" -o "$page"
+  python3 - "$page" "$payload" "$DB_ROOT_PASSWORD" <<'PY'
+from html.parser import HTMLParser
+from pathlib import Path
+from sys import argv
+from urllib.parse import urlencode
+class Form(HTMLParser):
+    def __init__(self): super().__init__(); self.values={}; self.select=None
+    def handle_starttag(self, tag, attrs):
+        a=dict(attrs)
+        if tag == 'input' and a.get('name'): self.values[a['name']]=a.get('value','')
+        if tag == 'select': self.select=a.get('name')
+        if tag == 'option' and self.select and ('selected' in a or self.select not in self.values): self.values[self.select]=a.get('value','')
+    def handle_endtag(self, tag):
+        if tag == 'select': self.select=None
+f=Form(); f.feed(Path(argv[1]).read_text())
+f.values.update({'param[DbType]':'mysql','param[DbHost]':'db','param[DbPort]':'3306','param[DbUser]':'root','param[DbPassword]':argv[3],'param[DbName]':'projeqtor','param[DbDisplayName]':'TesterEnv ProjeQtOr','param[DbPrefix]':'','param[AttachmentDirectory]':'/var/www/html/files/attach','param[logFile]':'/var/www/html/files/logs/projeqtor_${date}.log','location':'/var/www/html/files/config/parameters.php'})
+Path(argv[2]).write_text(urlencode(f.values))
+PY
+  curl -fsS -X POST --data-binary "@$payload" "http://localhost:${PORT}/tool/configCheck.php" | grep -q 'Parameters are saved'
+  rm -f "$page" "$payload"
+  # Apache runs configCheck from an unexpected directory, so its relative
+  # parametersLocation.php write misses the source-mounted tool directory.
+  compose exec -T -u root app sh -c "printf '%s\\n' '<?php' '\$parametersLocation = '\''/var/www/html/files/config/parameters.php'\'';' > /var/www/html/tool/parametersLocation.php"
+  compose exec -T -u root app chown -R www-data:www-data /var/www/html/files
+  echo "==> Initializing ProjeQtOr schema (fresh install via maintenance.php)"
+  compose exec -T -u www-data app php -r '$maintenance=true; $doNotTriggerAlerts=true; $_SERVER["SCRIPT_NAME"]="/tool/loginCheck.php"; $_SERVER["PHP_SELF"]="/tool/loginCheck.php"; $_SERVER["SCRIPT_FILENAME"]="/var/www/html/tool/loginCheck.php"; $_SERVER["REMOTE_ADDR"]="127.0.0.1"; $_SERVER["QUERY_STRING"]=""; $_SERVER["REQUEST_URI"]="/tool/loginCheck.php"; chdir("/var/www/html/tool"); require_once "../tool/projeqtor.php"; require "../db/maintenance.php";' | grep -q 'DATABASE UPDATE COMPLETED'
+  compose exec -T db mariadb -N -uroot -p"$DB_ROOT_PASSWORD" projeqtor -e 'SHOW TABLES LIKE "project"' | grep -qx project
+}
+
+deploy() {
+  echo "==> Building editable ProjeQtOr source image: $IMAGE_NAME"
+  compose build app
+  echo "==> Starting MariaDB and Apache"
+  compose up -d
+  wait_for
+  if ! compose exec -T app test -f /var/www/html/tool/parametersLocation.php; then
+    install
+  fi
+  wait_for
+  echo "==> Ready at http://localhost:${PORT}/ (admin/admin)"
+}
+
+seed() {
+  echo "==> Seeding minimal deterministic project data"
+  compose exec -T db mariadb -uroot -p"$DB_ROOT_PASSWORD" projeqtor -e "INSERT INTO project (name,description,idProjectType,color,idStatus) SELECT 'Apollo Website Refresh','Deterministic tester-env project',id,'#545381',1 FROM type WHERE scope='Project' AND NOT EXISTS (SELECT 1 FROM project WHERE name='Apollo Website Refresh') ORDER BY id LIMIT 1; INSERT INTO activity (name,description,idProject,idStatus) SELECT 'Confirm homepage copy','Deterministic tester-env activity',id,1 FROM project WHERE name='Apollo Website Refresh' AND NOT EXISTS (SELECT 1 FROM activity WHERE name='Confirm homepage copy') ORDER BY id LIMIT 1;"
+}
+
+verify() {
+  echo "==> Verifying service and deterministic seed"
+  wait_for
+  local counts
+  counts="$(compose exec -T db mariadb -N -uroot -p"$DB_ROOT_PASSWORD" projeqtor -e "SELECT COUNT(*) FROM project WHERE name='Apollo Website Refresh'; SELECT COUNT(*) FROM activity WHERE name='Confirm homepage copy';" | tr -d '\r')"
+  [ "$counts" = "$(printf '1\n1')" ] || { echo "==> Seed verification failed (expected 1 project + 1 activity, got: $counts)" >&2; return 1; }
+  echo "==> HTTP response and Apollo Website Refresh data verified"
+}
+
+reset() { echo "==> Removing only this ProjeQtOr stack and volumes"; compose down -v; rm -f "$SCRIPT_DIR/tool/parametersLocation.php"; }
+stop() { echo "==> Stopping ProjeQtOr (preserving data)"; compose stop; }
+status() { compose ps; echo "==> URL: http://localhost:${PORT}/"; }
+logs() { compose logs --tail=100 "$@"; }
+
+case "${1:-help}" in
+  deploy) deploy ;; seed) seed ;; verify) verify ;; reset) reset ;; stop) stop ;; status) status ;; logs) logs ;; help|-h|--help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

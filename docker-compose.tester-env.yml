@@ -1,0 +1,37 @@
+services:
+  app:
+    build: .
+    image: ${IMAGE_TAG:-tester-env-projeqtor:dev}
+    container_name: ${APP_CONTAINER:-tester-env-projeqtor}
+    ports:
+      - "${PORT:-8093}:80"
+    volumes:
+      - .:/var/www/html
+      - app-files:/var/www/html/files
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: mariadb:11.4
+    container_name: ${DB_CONTAINER:-tester-env-projeqtor-db}
+    environment:
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-tester-env-root}
+    command: --innodb-default-row-format=dynamic
+    volumes:
+      - db-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  app-files:
+    name: projeqtor-files${RUN_SUFFIX:-}
+  db-data:
+    name: projeqtor-db${RUN_SUFFIX:-}
+
+networks:
+  default:
+    external: true
+    name: lynqa_default
