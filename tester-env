@@ -84,15 +84,18 @@ deploy() {
 
 seed() {
   echo "==> Seeding minimal deterministic project data"
-  compose exec -T db mariadb -uroot -p"$DB_ROOT_PASSWORD" projeqtor -e "INSERT INTO project (name,description,idProjectType,color,idStatus) SELECT 'Apollo Website Refresh','Deterministic tester-env project',id,'#545381',1 FROM type WHERE scope='Project' AND NOT EXISTS (SELECT 1 FROM project WHERE name='Apollo Website Refresh') ORDER BY id LIMIT 1; INSERT INTO activity (name,description,idProject,idStatus) SELECT 'Confirm homepage copy','Deterministic tester-env activity',id,1 FROM project WHERE name='Apollo Website Refresh' AND NOT EXISTS (SELECT 1 FROM activity WHERE name='Confirm homepage copy') ORDER BY id LIMIT 1;"
+  compose exec -T db mariadb -uroot -p"$DB_ROOT_PASSWORD" projeqtor -e "INSERT INTO project (name,description,idProjectType,color,idStatus) SELECT 'Apollo Website Refresh','Deterministic tester-env project',id,'#545381',1 FROM type WHERE scope='Project' AND NOT EXISTS (SELECT 1 FROM project WHERE name='Apollo Website Refresh') ORDER BY id LIMIT 1; INSERT INTO project (name,description,idProjectType,color,idStatus) SELECT 'Beacon Mobile Launch','Deterministic tester-env move target',id,'#3B7D4E',1 FROM type WHERE scope='Project' AND NOT EXISTS (SELECT 1 FROM project WHERE name='Beacon Mobile Launch') ORDER BY id LIMIT 1; INSERT INTO activity (name,description,idProject,idStatus) SELECT 'Confirm homepage copy','Deterministic tester-env activity',id,1 FROM project WHERE name='Apollo Website Refresh' AND NOT EXISTS (SELECT 1 FROM activity WHERE name='Confirm homepage copy') ORDER BY id LIMIT 1; INSERT INTO ticket (name,description,idProject,idTicketType,idStatus,creationDateTime,reference) SELECT 'Homepage hero copy is outdated','Deterministic tester-env ticket',p.id,16,1,'2026-01-15 09:00:00','INC-1' FROM project p WHERE p.name='Apollo Website Refresh' AND NOT EXISTS (SELECT 1 FROM ticket WHERE name='Homepage hero copy is outdated') ORDER BY p.id LIMIT 1; INSERT INTO subtask (refType,refId,idProject,name,sortOrder,handled,done,idle,creationDateTime) SELECT 'Ticket',t.id,t.idProject,'Draft replacement hero headline',1,0,0,0,'2026-01-15 09:30:00' FROM ticket t WHERE t.name='Homepage hero copy is outdated' AND NOT EXISTS (SELECT 1 FROM subtask WHERE refType='Ticket' AND name='Draft replacement hero headline') ORDER BY t.id LIMIT 1;"
 }
 
 verify() {
   echo "==> Verifying service and deterministic seed"
   wait_for
   local counts
-  counts="$(compose exec -T db mariadb -N -uroot -p"$DB_ROOT_PASSWORD" projeqtor -e "SELECT COUNT(*) FROM project WHERE name='Apollo Website Refresh'; SELECT COUNT(*) FROM activity WHERE name='Confirm homepage copy';" | tr -d '\r')"
-  [ "$counts" = "$(printf '1\n1')" ] || { echo "==> Seed verification failed (expected 1 project + 1 activity, got: $counts)" >&2; return 1; }
+  counts="$(compose exec -T db mariadb -N -uroot -p"$DB_ROOT_PASSWORD" projeqtor -e "SELECT COUNT(*) FROM project WHERE name='Apollo Website Refresh'; SELECT COUNT(*) FROM activity WHERE name='Confirm homepage copy'; SELECT COUNT(*) FROM project WHERE name IN ('Apollo Website Refresh','Beacon Mobile Launch'); SELECT COUNT(*) FROM ticket WHERE name='Homepage hero copy is outdated'; SELECT COUNT(*) FROM subtask WHERE refType='Ticket' AND name='Draft replacement hero headline';" | tr -d '\r')"
+  [ "$counts" = "$(printf '1\n1\n2\n1\n1')" ] || { echo "==> Seed verification failed (expected 1 apollo + 1 activity + 2 projects + 1 ticket + 1 subtask, got: $counts)" >&2; return 1; }
+  local link
+  link="$(compose exec -T db mariadb -N -uroot -p"$DB_ROOT_PASSWORD" projeqtor -e "SELECT COUNT(*) FROM subtask s JOIN ticket t ON s.refType='Ticket' AND s.refId=t.id AND s.idProject=t.idProject WHERE t.name='Homepage hero copy is outdated' AND s.name='Draft replacement hero headline';" | tr -d '\r')"
+  [ "$link" = "1" ] || { echo "==> Seed verification failed (ticket/subtask project link broken, got: $link)" >&2; return 1; }
   echo "==> HTTP response and Apollo Website Refresh data verified"
 }
 

@@ -7,8 +7,8 @@ SHA-256 `afdc3da3…196dfb3`, commit-equivalent pinned by zip hash):
 
 ```bash
 ./tester-env deploy   # build source image, start app+db, init schema if needed
-./tester-env seed     # idempotent: Apollo Website Refresh project + activity
-./tester-env verify   # HTTP 200 + 1 project + 1 activity
+./tester-env seed     # idempotent: Apollo + Beacon projects, activity, ticket, subtask
+./tester-env verify   # HTTP 200 + 1/1/2/1/1 counts + ticket-subtask project-link check
 ./tester-env reset    # compose down -v + remove tool/parametersLocation.php
 ./tester-env status   # compose ps + URL
 ./tester-env logs     # last 100 lines (app+db)
@@ -37,9 +37,16 @@ SHA-256 `afdc3da3…196dfb3`, commit-equivalent pinned by zip hash):
 
 - Project `Apollo Website Refresh` (deterministic tester-env project,
   first `Project`-scope type found, color `#545381`).
-- Activity `Confirm homepage copy` under that project
+- Project `Beacon Mobile Launch` (deterministic move target, color `#3B7D4E`).
+- Activity `Confirm homepage copy` under Apollo
   (deterministic tester-env activity).
-- `verify` asserts exactly 1 + 1 rows. Fresh install yields 347 tables.
+- Ticket `Homepage hero copy is outdated` under Apollo (reference `INC-1`,
+  deterministic creation `2026-01-15 09:00:00`).
+- Subtask `Draft replacement hero headline` on that ticket (deterministic
+  creation `2026-01-15 09:30:00`, same `idProject` as the ticket).
+- `verify` asserts exactly 1 Apollo + 1 activity + 2 projects + 1 ticket +
+  1 subtask rows plus a ticket/subtask `idProject` join check.
+  Fresh install yields 347 tables.
 
 ## Reset behavior
 
@@ -62,5 +69,8 @@ git-ignored, as is runtime `files/` content (see `.gitignore`).
 
 Prior `browser-checker` verdict: PASS. Login as admin/admin works; seeded
 project `Apollo Website Refresh` and activity `Confirm homepage copy` are
-visible in the UI; creating Ticket #1 persists. No browser check was run as
-part of the rename; this file only records the earlier evidence.
+visible in the UI; creating Ticket #1 persists. The extended seed (Beacon
+project, `Homepage hero copy is outdated` ticket, `Draft replacement hero
+headline` subtask) was added after that check; no new browser check was run,
+so this file records counts verified by `./tester-env verify`, not new
+browser evidence.
