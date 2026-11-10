@@ -32,6 +32,6 @@ volumes:
     name: projeqtor-db${RUN_SUFFIX:-}
 
 networks:
-  default:
-    external: true
-    name: lynqa_default
+  # Run-scoped compose network: the project name (`-p`) already isolates it,
+  # so no external workspace network is required or shared.
+  default: {}
